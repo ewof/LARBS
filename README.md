@@ -5,11 +5,22 @@
 On an Arch-based distribution as root, run the following:
 
 ```
-curl -LO larbs.xyz/larbs.sh
+curl -fsSLO https://raw.githubusercontent.com/ewof/LARBS/custom/static/larbs.sh
 sh larbs.sh
 ```
 
-That's it.
+This fork uses the `custom` branch of LARBS and rice. The Artix runit
+installer also enables the [media share](https://github.com/ewof/rice/tree/custom/system/media-share).
+After the first boot, fill in your addresses and Samba password. Change
+`remote_user` in `settings.ini` if the server login differs from `ubuntu`.
+
+```sh
+sudoedit /etc/runit/sv/media-share/settings.ini /etc/runit/sv/media-share/credentials
+```
+
+The scripts in `static/testing` are destructive clean installers. Check the
+target disk before use. Both create a 512 MiB EFI partition and use the rest
+for the ext4 root filesystem, with no swap partition. Artix defaults to `/dev/nvme0n1` and Arch to `/dev/sda`.
 
 ## What is LARBS?
 

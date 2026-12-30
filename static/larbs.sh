@@ -7,9 +7,9 @@
 ### OPTIONS AND VARIABLES ###
 
 dotfilesrepo="https://github.com/ewof/rice.git"
-progsfile="https://raw.githubusercontent.com/ewof/LARBS/master/static/progs.csv"
+repobranch="custom"
+progsfile="https://raw.githubusercontent.com/ewof/LARBS/$repobranch/static/progs.csv"
 aurhelper="yay"
-repobranch="master"
 export TERM=ansi
 
 rssurls="https://lukesmith.xyz/rss.xml
@@ -96,14 +96,14 @@ refreshkeys() {
 	*)
 		whiptail --infobox "Enabling Arch Repositories for a more extensive software collection..." 7 40
 		pacman --noconfirm --needed -S \
-			artix-keyring archlinx-keyring archlinux-mirrorlist >/dev/null 2>&1
-		for repo in extra community multilib; do
+			artix-keyring artix-archlinux-support || return 1
+		for repo in extra multilib; do
 			grep -q "^\[$repo\]" /etc/pacman.conf ||
 				echo "[$repo]
 Include = /etc/pacman.d/mirrorlist-arch" >>/etc/pacman.conf
 		done
-		pacman -Sy --noconfirm >/dev/null 2>&1
-		pacman-key --populate archlinux >/dev/null 2>&1
+		pacman-key --populate archlinux || return 1
+		pacman -Sy --noconfirm
 		;;
 	esac
 }
@@ -118,7 +118,7 @@ manualinstall() {
 		--no-tags -q "https://aur.archlinux.org/$1.git" "$repodir/$1" ||
 		{
 			cd "$repodir/$1" || return 1
-			sudo -u "$name" git pull --force origin master
+			sudo -u "$name" git pull --ff-only
 		}
 	cd "$repodir/$1" || exit 1
 	sudo -u "$name" \
@@ -141,7 +141,7 @@ gitmakeinstall() {
 		--no-tags -q "$1" "$dir" ||
 		{
 			cd "$dir" || return 1
-			sudo -u "$name" git pull --force origin master
+			sudo -u "$name" git pull --ff-only
 		}
 	cd "$dir" || exit 1
 	make >/dev/null 2>&1
@@ -164,9 +164,15 @@ pipinstall() {
 }
 
 installationloop() {
-	([ -f "$progsfile" ] && cp "$progsfile" /tmp/progs.csv) ||
-		curl -Ls "$progsfile" | sed '/^#/d' >/tmp/progs.csv
-	total=$(wc -l </tmp/progs.csv)
+    programs=$(mktemp) || error "Cannot create package list."
+    if [ -f "$progsfile" ]; then
+        cp "$progsfile" "$programs" || error "Cannot copy package list."
+    else
+        curl -fsSL "$progsfile" -o "$programs" || error "Cannot download package list."
+    fi
+    sed -i '/^#/d; /^$/d' "$programs"
+    [ -s "$programs" ] || error "The package list is empty."
+    total=$(wc -l < "$programs")
 	aurinstalled=$(pacman -Qqm)
 	while IFS=, read -r tag program comment; do
 		n=$((n + 1))
@@ -178,21 +184,25 @@ installationloop() {
 		"P") pipinstall "$program" "$comment" ;;
 		*) maininstall "$program" "$comment" ;;
 		esac
-	done </tmp/progs.csv
+	done < "$programs"
+	rm -f "$programs"
 }
 
-putgitrepo() {
-	# Downloads a gitrepo $1 and places the files in $2 only overwriting conflicts
-	whiptail --infobox "Downloading and installing config files..." 7 60
-	[ -z "$3" ] && branch="master" || branch="$repobranch"
-	dir=$(mktemp -d)
-	[ ! -d "$2" ] && mkdir -p "$2"
-	chown "$name":wheel "$dir" "$2"
-	sudo -u "$name" git -C "$repodir" clone --depth 1 \
-		--single-branch --no-tags -q --recursive -b "$branch" \
-		--recurse-submodules "$1" "$dir"
-	sudo -u "$name" cp -rfT "$dir" "$2"
-}
+putgitrepo() (
+    whiptail --infobox "Downloading and installing config files..." 7 60
+    # Use one root-owned checkout so the service and dotfiles match.
+    work=$(mktemp -d) || exit 1
+    trap 'rm -rf "$work"' EXIT
+    git clone --depth 1 --single-branch --no-tags --recursive \
+        --branch "$3" "$1" "$work" || exit 1
+    if [ -d /etc/runit/runsvdir/default ]; then
+        pacman --noconfirm --needed -S python openssh socat cifs-utils iproute2 netmount-runit || exit 1
+        sh "$work/system/media-share/install" "$name" || exit 1
+    fi
+    rm -rf "$work/.git" "$work/README.md" "$work/LICENSE" "$work/FUNDING.yml"
+    chmod 755 "$work" || exit 1
+    sudo -u "$name" cp -rT "$work" "$2"
+)
 
 vimplugininstall() {
 	# Installs vim plugins.
@@ -273,7 +283,7 @@ install_nordic_theme() {
         --no-tags -q "https://github.com/EliverLara/Nordic.git" "$dir" ||
         {
             cd "$dir" || return 1
-            sudo -u "$name" git pull --force origin master
+            sudo -u "$name" git pull --ff-only
         }
     themedir="/home/$name/.themes/Nordic"
     sudo -u "$name" rm -rf "$themedir"
@@ -357,7 +367,7 @@ sed -i "s/-j2/-j$(nproc)/;/^#MAKEFLAGS/s/^#//" /etc/makepkg.conf
 manualinstall $aurhelper || error "Failed to install AUR helper."
 
 # Make sure .*-git AUR packages get updated automatically.
-$aurhelper -Y --save --devel
+sudo -u "$name" "$aurhelper" -Y --save --devel
 
 # The command that does all the installing. Reads the progs.csv file and
 # installs each needed program the way required. Be sure to run this only after
@@ -371,10 +381,8 @@ install_papirus_nord
 sudo -u "$name" teamspeak3-install-addon https://addons-content.teamspeak.com/452f7a0e-3cf4-44ad-8e7d-89dfa73a9b06/files/6/dark_5ec13edeac4e3.ts3_style
 sudo -u "$name" teamspeak3-install-addon https://addons-content.teamspeak.com/e68cbad7-e24a-4504-8967-fe0286d09c32/files/4/dark_5cf2e10d08e3a.ts3_iconpack
 
-# Install the dotfiles in the user's home directory, but remove .git dir and
-# other unnecessary files.
-putgitrepo "$dotfilesrepo" "/home/$name" "$repobranch"
-rm -rf "/home/$name/.git/" "/home/$name/README.md" "/home/$name/LICENSE" "/home/$name/FUNDING.yml"
+putgitrepo "$dotfilesrepo" "/home/$name" "$repobranch" ||
+    error "Failed to install the dotfiles or media-share service."
 
 # Write urls for newsboat if it doesn't already exist
 [ -s "/home/$name/.config/newsboat/urls" ] ||

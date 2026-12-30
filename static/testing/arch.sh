@@ -1,15 +1,21 @@
 #!/bin/bash
 
-#This is a lazy script I have for auto-installing Arch.
-#It's not officially part of LARBS, but I use it for testing.
-#DO NOT RUN THIS YOURSELF because Step 1 is it reformatting /dev/sda WITHOUT confirmation,
-#which means RIP in peace qq your data unless you've already backed up all of your drive.
+set -e
 
-pacman -Sy --noconfirm dialog || { echo "Error at script start: Are you sure you're running this as the root user? Are you sure you have an internet connection?"; exit; }
+# Partitioning and formatting must target the same disk.
+disk=/dev/sda
+command -v pacstrap arch-chroot genfstab >/dev/null
+test -b "$disk" || { echo "Missing installation disk $disk" >&2; exit 1; }
+pacman -Sy --noconfirm dialog gptfdisk parted dosfstools curl
+lsblk "$disk"
+mounts=$(lsblk -nr -o MOUNTPOINTS "$disk")
+if [[ $mounts =~ [^[:space:]] ]]; then
+    echo "Refusing to erase a disk with mounted filesystems or active swap." >&2
+    exit 1
+fi
+dialog --defaultno --title "DON'T BE A BRAINLET!" --yesno "This is an Arch install script that is very rough around the edges.\n\nOnly run this script if you're a big-brane who doesn't mind deleting your entire $disk drive.\n\nThis script is only really for me so I can autoinstall Arch.\n\nt. elwolf"  15 60 || exit 1
 
-dialog --defaultno --title "DON'T BE A BRAINLET!" --yesno "This is an Arch install script that is very rough around the edges.\n\nOnly run this script if you're a big-brane who doesn't mind deleting your entire /dev/sda drive.\n\nThis script is only really for me so I can autoinstall Arch.\n\nt. elwolf"  15 60 || exit
-
-dialog --defaultno --title "DON'T BE A BRAINLET!" --yesno "Do you think I'm meming? Only select yes to DELET your entire /dev/sda and reinstall Arch.\n\nTo stop this script, press no."  10 60 || exit
+dialog --defaultno --title "DON'T BE A BRAINLET!" --yesno "Do you think I'm meming? Only select yes to DELET your entire $disk and reinstall Arch.\n\nTo stop this script, press no."  10 60 || exit 1
 
 dialog --no-cancel --inputbox "Enter a name for your computer." 10 60 2> comp
 
@@ -17,19 +23,14 @@ dialog --defaultno --title "Time Zone select" --yesno "Do you want use the defau
 
 timedatectl set-ntp true
 
-cat <<EOF | gdisk /dev/nvme0n1
+cat <<EOF | gdisk "$disk"
 o
 y
 n
 
 
-512M
++512M
 ef00
-n
-
-
-4G
-8200
 n
 
 
@@ -38,27 +39,27 @@ n
 w
 y
 EOF
-partprobe
+partprobe "$disk"
+udevadm settle
 
-yes | mkfs.fat -F32 /dev/sda1
-mkswap /dev/sda2
-yes | mkfs.ext4 /dev/sda3
+yes | mkfs.fat -F32 "${disk}1"
+yes | mkfs.ext4 "${disk}2"
 
-mount /dev/sda3 /mnt
-swapon /dev/sda2
+mount "${disk}2" /mnt
 mkdir -p /mnt/boot
-mount /dev/sda1 /mnt/boot
+mount "${disk}1" /mnt/boot
 
 pacman -Sy --noconfirm archlinux-keyring
 
 pacstrap /mnt base base-devel linux linux-firmware
 
 genfstab -U /mnt >> /mnt/etc/fstab
-echo "//1936.1337.67.1453/media /home/$larbs_name/media cifs username=ubuntu,password=123,iocharset=utf8,file_mode=0777,dir_mode=0777" >> /mnt/etc/fstab
 cat tz.tmp > /mnt/tzfinal.tmp
 rm tz.tmp
 mv comp /mnt/etc/hostname
-curl https://raw.githubusercontent.com/ewof/LARBS/custom/testing/chroot.sh > /mnt/chroot.sh && arch-chroot /mnt bash chroot.sh && rm /mnt/chroot.sh
+curl -fsSL https://raw.githubusercontent.com/ewof/LARBS/custom/static/testing/chroot.sh -o /mnt/chroot.sh
+arch-chroot /mnt bash /chroot.sh
+rm /mnt/chroot.sh
 
 
 dialog --defaultno --title "Final Qs" --yesno "Reboot computer?"  5 30 && reboot

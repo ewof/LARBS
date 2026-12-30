@@ -1,10 +1,11 @@
-#Potential variables: timezone, lang and local
+#!/bin/bash
+set -e
 
-ln -sf /usr/share/zoneinfo/$TZuser /etc/localtime
-
+zone=$(cat /tzfinal.tmp)
+test -f "/usr/share/zoneinfo/$zone"
+ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
 hwclock --systohc
-
-timedatectl set-timezone "America/New_York"
+rm /tzfinal.tmp
 
 echo "en_US.UTF-8 UTF-8" >> /etc/locale.gen
 echo "en_US ISO-8859-1" >> /etc/locale.gen
@@ -14,20 +15,23 @@ echo "LANG=en_US.UTF-8" >> /etc/locale.conf
 
 mkinitcpio -P
 
-passwd << EOF
-123
-123
-EOF
+# Set a unique root password on the console.
+passwd
 
-pacman --noconfirm --needed -S networkmanager
-systemctl enable NetworkManager
-systemctl start NetworkManager
-ln -s /etc/runit/sv/NetworkManager /etc/runit/runsvdir/current
-ln -s /etc/runit/sv/ntpd /etc/runit/runsvdir/current
-ln -s /etc/runit/sv/cronie /etc/runit/runsvdir/current
+if [ -d /etc/runit/sv ]; then
+    pacman --noconfirm --needed -S networkmanager networkmanager-runit ntp-runit cronie-runit
+    for service in NetworkManager ntpd cronie; do
+        ln -sfn "/etc/runit/sv/$service" "/etc/runit/runsvdir/default/$service"
+    done
+else
+    pacman --noconfirm --needed -S networkmanager
+    systemctl enable NetworkManager
+fi
 
-pacman --noconfirm --needed -S grub efibootmgr && grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB && grub-mkconfig -o /boot/grub/grub.cfg
+pacman --noconfirm --needed -S grub efibootmgr
+grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB
+grub-mkconfig -o /boot/grub/grub.cfg
 
-pacman --noconfirm --needed -S dialog git
-larbs() { curl -O https://raw.githubusercontent.com/ewof/LARBS/custom/static/larbs.sh && bash larbs.sh;}
-dialog --title "Install elwolf's Rice" --yesno "This install script will easily let you access elwolf's Auto-Rice Boostrapping Scripts which automatically install a full rice.\n\nIf you'd like to install this, select yes, otherwise select no.\n\elwolf"  15 60 && larbs
+pacman --noconfirm --needed -S dialog git curl sudo
+larbs() { curl -fsSL -O https://raw.githubusercontent.com/ewof/LARBS/custom/static/larbs.sh && bash larbs.sh;}
+if dialog --title "Install elwolf's Rice" --yesno "This install script will easily let you access elwolf's Auto-Rice Boostrapping Scripts which automatically install a full rice.\n\nIf you'd like to install this, select yes, otherwise select no.\n\elwolf"  15 60; then larbs; fi
